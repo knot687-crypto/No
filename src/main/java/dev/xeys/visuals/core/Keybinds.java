@@ -6,6 +6,8 @@ import dev.xeys.visuals.core.module.Module;
 import dev.xeys.visuals.core.module.ModuleManager;
 import dev.xeys.visuals.core.setting.KeybindSetting;
 import dev.xeys.visuals.ui.clickgui.ClickGuiScreen;
+import java.util.ArrayList;
+import java.util.List;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.KeyMapping;
@@ -20,6 +22,9 @@ public final class Keybinds {
 	public static KeyMapping zoom;
 	/** Held to play the chosen emote (Emotes). */
 	public static KeyMapping emote;
+	/** Module settings that run an action when their key is pressed, such as the stopwatch's keys. */
+	private static final List<KeybindSetting> ACTION_KEYS = new ArrayList<>();
+	private static final List<Runnable> ACTIONS = new ArrayList<>();
 
 	private Keybinds() {
 	}
@@ -37,6 +42,12 @@ public final class Keybinds {
 		});
 	}
 
+	/** Runs {@code onPress} whenever the setting's key or button is pressed with no screen open. */
+	public static void action(KeybindSetting key, Runnable onPress) {
+		ACTION_KEYS.add(key);
+		ACTIONS.add(onPress);
+	}
+
 	/** Raw key events (from the keyboard mixin) while no screen is open. */
 	public static void onKey(int key, int action) {
 		Minecraft mc = Minecraft.getInstance();
@@ -46,6 +57,13 @@ public final class Keybinds {
 		for (Module m : ModuleManager.all()) {
 			if (m.keybind.matchesKey(key)) {
 				handle(m, action);
+			}
+		}
+		if (action == GLFW.GLFW_PRESS) {
+			for (int i = 0; i < ACTION_KEYS.size(); i++) {
+				if (ACTION_KEYS.get(i).matchesKey(key)) {
+					ACTIONS.get(i).run();
+				}
 			}
 		}
 	}
@@ -58,6 +76,13 @@ public final class Keybinds {
 		for (Module m : ModuleManager.all()) {
 			if (m.keybind.matchesMouse(button)) {
 				handle(m, action);
+			}
+		}
+		if (action == GLFW.GLFW_PRESS) {
+			for (int i = 0; i < ACTION_KEYS.size(); i++) {
+				if (ACTION_KEYS.get(i).matchesMouse(button)) {
+					ACTIONS.get(i).run();
+				}
 			}
 		}
 	}

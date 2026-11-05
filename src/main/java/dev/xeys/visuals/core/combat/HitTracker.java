@@ -6,6 +6,8 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -31,6 +33,11 @@ public final class HitTracker {
 	private static @Nullable LivingEntity confirmed;
 	private static double confirmedAt;
 	private static boolean upgraded;
+	private static double pendingReach;
+	private static double lastReach = -1.0;
+	private static double lastReachAt;
+	private static int attempts;
+	private static int landed;
 
 	private HitTracker() {
 	}
@@ -40,9 +47,16 @@ public final class HitTracker {
 	}
 
 	public static void onAttack(Player player, Entity target) {
-		if (!(target instanceof LivingEntity living) || LISTENERS.isEmpty()) {
+		if (!(target instanceof LivingEntity living)) {
 			return;
 		}
+		// Reach: from your eyes to the nearest point of the target's box.
+		Vec3 eye = player.getEyePosition();
+		AABB box = target.getBoundingBox();
+		double dx = Math.max(box.minX - eye.x, Math.max(0.0, eye.x - box.maxX));
+		double dy = Math.max(box.minY - eye.y, Math.max(0.0, eye.y - box.maxY));
+		double dz = Math.max(box.minZ - eye.z, Math.max(0.0, eye.z - box.maxZ));
+		pendingReach = Math.sqrt(dx * dx + dy * dy + dz * dz);
 		pending = living;
 		pendingAt = Clock.time();
 		pendingHurt = living.hurtTime;
@@ -59,6 +73,9 @@ public final class HitTracker {
 			} else if (p.hurtTime > pendingHurt || p.isDeadOrDying()) {
 				Kind kind = p.isDeadOrDying() ? Kind.KILL : (pendingCrit ? Kind.CRITICAL : Kind.HIT);
 				pending = null;
+				lastReach = pendingReach;
+				lastReachAt = Clock.time();
+				landed++;
 				confirmed = p;
 				confirmedAt = Clock.time();
 				upgraded = kind == Kind.KILL;
@@ -81,6 +98,34 @@ public final class HitTracker {
 			return null;
 		}
 		return c;
+	}
+
+	/** A swing at an entity or at the air (not at a block), for accuracy. */
+	public static void onSwingAttempt() {
+		attempts++;
+	}
+
+	/** Reach of your last landed hit in blocks, or -1 if none yet. */
+	public static double lastReach() {
+		return lastReach;
+	}
+
+	public static double sinceLastReach() {
+		return lastReach < 0.0 ? Double.MAX_VALUE : Clock.time() - lastReachAt;
+	}
+
+	/** Attack swings (at entities or the air) and the hits that landed, this session. */
+	public static int attempts() {
+		return attempts;
+	}
+
+	public static int landed() {
+		return landed;
+	}
+
+	public static void resetAccuracy() {
+		attempts = 0;
+		landed = 0;
 	}
 
 	/** Seconds since your last hit landed. */

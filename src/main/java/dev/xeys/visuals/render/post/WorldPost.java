@@ -65,6 +65,23 @@ public final class WorldPost {
 		captured = Math.min(captured + 1, 2);
 	}
 
+	/** This frame's level view-projection (camera-relative) and camera position. */
+	public static Matrix4fc viewProjection() {
+		return VIEW_PROJ;
+	}
+
+	public static double cameraX() {
+		return camX;
+	}
+
+	public static double cameraY() {
+		return camY;
+	}
+
+	public static double cameraZ() {
+		return camZ;
+	}
+
 	/** Forgets the previous frame (after a world change), so nothing reprojects across it. */
 	public static void resetHistory() {
 		captured = 0;
