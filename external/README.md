@@ -1,0 +1,53 @@
+# Onyx
+
+External triggerbot for Roblox. It only reads memory (`ReadProcessMemory`) and clicks with `SendInput`. Nothing is written to or injected into the game.
+
+## Build (Windows)
+
+Requires Visual Studio 2022 (C++ workload) and CMake 3.20+.
+
+```
+cmake -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+```
+
+The exe lands in `build/Release/Onyx.exe` with `offsets.json` copied next to it. ImGui and nlohmann/json are downloaded by CMake on first configure.
+
+## Offsets
+
+On start (and on **Settings → Reload offsets**) Onyx loads offsets in this order:
+
+1. Each URL in `offsetUrls` in `config.json` (default `https://projectone.lol/offsets.json`)
+2. `offsets.json` next to the exe
+3. The dump compiled in (`version-70bb79661b974de9`)
+
+projectone.lol sits behind a Cloudflare challenge, so a plain HTTP request is usually refused. When that happens Onyx says so (hover **Reload offsets**) and falls back. After a Roblox update, drop the new `offsets.json` (decimal or hex dump) next to the exe and press **Reload offsets**. The Settings tab shows the dump version and the running client version, red when they differ.
+
+Fields the dumper leaves at `0x0` keep their last known value. Primitive rotation is read 0x24 before `Movement::PrimitiveRenderPosition`, which is the part's position.
+
+## How a shot is decided
+
+Every ~0.5 ms, while armed:
+
+1. Read the view-projection matrix from the VisualEngine.
+2. Build the exact pick ray through the aim pixel (cursor or screen centre). The camera position and ray direction come straight from the matrix, so they match what the renderer used.
+3. Read every body part of every living player (rotation, position, size in one read each) and run a ray–oriented-box slab test.
+4. Take the **nearest** part along the ray. Fire only if that part belongs to an enemy and its group is selected. A teammate or an unselected limb in front of the target blocks the shot.
+
+The player list and part addresses are rebuilt every 100 ms, so respawns and joins are picked up quickly. Part data is range-checked on every read, so a freed part is skipped, never trusted.
+
+## Limits
+
+- **No wall check.** Map geometry isn't read, so a target behind a wall still counts as on target.
+- **Hitboxes are the parts' boxes.** This is exact for R6 and block parts. R15 MeshParts are slightly smaller than their boxes; lower **Hitbox scale** to tighten them.
+- **Standard characters only.** Games with custom character models (no Humanoid, renamed parts) are not detected.
+- Use **Show hitboxes** to see exactly what is being tested. The part under the aim point is drawn bright.
+
+## Controls
+
+| | |
+|---|---|
+| Insert | Show / hide menu (rebindable) |
+| Trigger key | Default Mouse 5, used by Hold and Toggle modes |
+| Backspace while binding | Clear the bind |
+| Esc while binding | Cancel |
