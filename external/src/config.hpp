@@ -20,6 +20,10 @@ struct Settings {
 	float hitboxScale = 1.0f;
 	float maxDistance = 1000.f;
 
+	bool wallCheck = true;
+	bool wallIgnoreInvisible = true;
+	bool wallIgnoreNonCollidable = false;
+
 	int reactionMs = 0;
 	int holdMs = 18;
 	int cooldownMs = 60;

@@ -20,7 +20,8 @@ void saveSettings(const Settings& s) {
 		{ "teamCheck", s.teamCheck }, { "requireFocus", s.requireFocus }, { "hitboxScale", s.hitboxScale },
 		{ "maxDistance", s.maxDistance }, { "reactionMs", s.reactionMs }, { "holdMs", s.holdMs },
 		{ "cooldownMs", s.cooldownMs }, { "drawHitboxes", s.drawHitboxes }, { "drawAimPoint", s.drawAimPoint },
-		{ "menuKey", s.menuKey }, { "offsetUrls", s.offsetUrls },
+		{ "wallCheck", s.wallCheck }, { "wallIgnoreInvisible", s.wallIgnoreInvisible },
+		{ "wallIgnoreNonCollidable", s.wallIgnoreNonCollidable }, { "menuKey", s.menuKey }, { "offsetUrls", s.offsetUrls },
 	};
 	std::ofstream(configPath()) << j.dump(2);
 }
@@ -58,6 +59,9 @@ bool loadSettings(Settings& s) {
 	get("cooldownMs", s.cooldownMs);
 	get("drawHitboxes", s.drawHitboxes);
 	get("drawAimPoint", s.drawAimPoint);
+	get("wallCheck", s.wallCheck);
+	get("wallIgnoreInvisible", s.wallIgnoreInvisible);
+	get("wallIgnoreNonCollidable", s.wallIgnoreNonCollidable);
 	get("menuKey", s.menuKey);
 	get("offsetUrls", s.offsetUrls);
 	return true;

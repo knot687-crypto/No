@@ -18,6 +18,7 @@ void Triggerbot::start(const Settings& initial) {
 	updateSettings(initial);
 	running = true;
 	cacheThread = std::thread(&Triggerbot::cacheLoop, this);
+	worldThread = std::thread(&Triggerbot::worldLoop, this);
 	scanThread = std::thread(&Triggerbot::scanLoop, this);
 }
 
@@ -26,6 +27,8 @@ void Triggerbot::stop() {
 		return;
 	if (scanThread.joinable())
 		scanThread.join();
+	if (worldThread.joinable())
+		worldThread.join();
 	if (cacheThread.joinable())
 		cacheThread.join();
 }
@@ -73,6 +76,61 @@ void Triggerbot::cacheLoop() {
 	}
 }
 
+void Triggerbot::worldLoop() {
+	// Moving parts are re-read every 100 ms; the whole Workspace is re-walked every 3 s
+	// so parts that spawn, despawn or change CanQuery/Transparency are picked up.
+	Clock::time_point lastWalk{};
+	while (running) {
+		bool wanted;
+		{
+			std::lock_guard lock(settingsLock);
+			wanted = settings.enabled && settings.wallCheck;
+		}
+
+		if (!wanted || !roblox.attached()) {
+			Sleep(100);
+			lastWalk = {};
+			continue;
+		}
+
+		auto now = Clock::now();
+		bool walk = millisecondsSince(lastWalk, now) >= 3000.0;
+		roblox.refreshWorld(walk);
+		if (walk)
+			lastWalk = Clock::now();
+		Sleep(100);
+	}
+}
+
+bool Triggerbot::occluded(const Settings& s, const WorldSnapshot& world, const Ray& ray, float distance) {
+	// Anything that sits in front of the target by more than this counts as cover.
+	const float limit = distance - 0.01f;
+
+	for (const Occluder& part : world.occluders) {
+		// Same filters a gun's raycast applies.
+		if (!part.canQuery)
+			continue;
+		if (s.wallIgnoreInvisible && part.transparency >= 0.99f)
+			continue;
+		if (s.wallIgnoreNonCollidable && !part.canCollide)
+			continue;
+
+		// Bounding sphere reject: behind the camera, beyond the target or off to the side.
+		Vec3 toCenter = part.position - ray.origin;
+		float along = toCenter.dot(ray.direction);
+		if (along + part.radius < 0.f || along - part.radius > limit)
+			continue;
+		float side = toCenter.dot(toCenter) - along * along;
+		if (side > part.radius * part.radius)
+			continue;
+
+		float hit = 0;
+		if (intersectSolid(ray, part.shape, part.rotation, part.position, part.half, limit, hit))
+			return true;
+	}
+	return false;
+}
+
 bool Triggerbot::activationHeld(const Settings& s) {
 	bool down = s.triggerKey > 0 && (GetAsyncKeyState(s.triggerKey) & 0x8000);
 
@@ -101,7 +159,7 @@ void Triggerbot::setButton(bool down) {
 	buttonDown = down;
 }
 
-Triggerbot::Hit Triggerbot::evaluate(const Settings& s, const Snapshot& snap, HWND window) const {
+Triggerbot::Hit Triggerbot::evaluate(const Settings& s, const Snapshot& snap, const WorldSnapshot& world, HWND window) const {
 	Hit hit;
 
 	ViewMatrix matrix;
@@ -162,6 +220,12 @@ Triggerbot::Hit Triggerbot::evaluate(const Settings& s, const Snapshot& snap, HW
 	hit.distance = nearest;
 	bool enemy = !(s.teamCheck && nearestTarget->teammate);
 	hit.valid = enemy && (nearestPart->group & s.hitboxes);
+
+	// Only a shot that would fire anyway pays for the wall test.
+	if (hit.valid && s.wallCheck && world.workspace && occluded(s, world, ray, nearest)) {
+		hit.valid = false;
+		hit.blocked = true;
+	}
 	return hit;
 }
 
@@ -183,6 +247,7 @@ void Triggerbot::scanLoop() {
 		}
 
 		auto snap = roblox.snapshot();
+		auto world = roblox.world();
 		HWND window = roblox.window();
 		bool focused = !s.requireFocus || (window && GetForegroundWindow() == window);
 		bool activated = activationHeld(s);
@@ -191,7 +256,7 @@ void Triggerbot::scanLoop() {
 		Hit hit;
 		if (armed) {
 			auto begin = Clock::now();
-			hit = evaluate(s, *snap, window);
+			hit = evaluate(s, *snap, *world, window);
 			double micros = std::chrono::duration<double, std::micro>(Clock::now() - begin).count();
 			scanMicros = scanMicros == 0 ? micros : scanMicros * 0.95 + micros * 0.05;
 		}
@@ -254,6 +319,8 @@ void Triggerbot::scanLoop() {
 			state.onTarget = onTarget;
 			state.firing = buttonDown;
 			state.players = static_cast<int>(snap->enemies.size());
+			state.worldParts = s.wallCheck ? static_cast<int>(world->occluders.size()) : -1;
+			state.behindWall = hit.blocked;
 			state.target = hit.found ? hit.name : std::string{};
 			state.distance = hit.distance;
 			state.scanMicros = scanMicros;

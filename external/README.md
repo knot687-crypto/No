@@ -33,12 +33,18 @@ Every ~0.5 ms, while armed:
 2. Build the exact pick ray through the aim pixel (cursor or screen centre). The camera position and ray direction come straight from the matrix, so they match what the renderer used.
 3. Read every body part of every living player (rotation, position, size in one read each) and run a ray–oriented-box slab test.
 4. Take the **nearest** part along the ray. Fire only if that part belongs to an enemy and its group is selected. A teammate or an unselected limb in front of the target blocks the shot.
+5. **Wall check:** test the same ray against every map part between the camera and that hit. Each part uses its real shape: ball, cylinder, wedge or box. Parts with CanQuery off are skipped, as a raycast skips them. Two toggles also skip invisible parts (Transparency ≥ 0.99) and non-collidable parts. A ray that starts inside a part does not hit it, the same as a Roblox raycast. Characters, accessories, tools and everything under the Camera (first-person viewmodels) are never treated as walls.
 
 The player list and part addresses are rebuilt every 100 ms, so respawns and joins are picked up quickly. Part data is range-checked on every read, so a freed part is skipped, never trusted.
 
+The map is walked on its own thread every 3 s. Unanchored parts (doors, vehicles) are re-read every 100 ms. Anchored parts can't move, so they are only re-read on a walk. The footer shows how many map parts are loaded, and **(COVER)** next to a target when a wall stopped the shot.
+
 ## Limits
 
-- **No wall check.** Map geometry isn't read, so a target behind a wall still counts as on target.
+- **Terrain doesn't block shots.** The dump has no usable voxel layout, so hills, rocks and water made of Terrain are ignored by the wall check.
+- **MeshParts, unions, trusses and corner wedges block as their box.** That box is bigger than the real mesh, so the bot can hold fire near their edges when a shot would have gone past. It never fires through them.
+- **Game-specific ray filters aren't known.** Some games make their bullets ignore certain parts (glass, an "Ignore" folder). Use the two toggles to get close; anything else still counts as cover.
+- **Moving parts can be up to 100 ms stale**, and parts that appear are picked up on the next 3 s walk.
 - **Hitboxes are the parts' boxes.** This is exact for R6 and block parts. R15 MeshParts are slightly smaller than their boxes; lower **Hitbox scale** to tighten them.
 - **Standard characters only.** Games with custom character models (no Humanoid, renamed parts) are not detected.
 - Use **Show hitboxes** to see exactly what is being tested. The part under the aim point is drawn bright.

@@ -7,6 +7,7 @@
 struct Offsets {
 	uintptr_t fakeDataModelPointer = 0x9b1ef88;
 	uintptr_t fakeDataModelReal = 0x1f8;
+	uintptr_t dataModelWorkspace = 0x168;
 	uintptr_t visualEnginePointer = 0x8d17838;
 	uintptr_t visualEngineViewMatrix = 0x1b0;
 
@@ -25,6 +26,14 @@ struct Offsets {
 	uintptr_t primitiveRotation = 0xc0;
 	uintptr_t primitivePosition = 0xe4;
 	uintptr_t primitiveSize = 0x1c4;
+
+	// Wall check: what a part is made of and whether raycasts can hit it.
+	uintptr_t basePartTransparency = 0x118;
+	uintptr_t basePartShape = 0x1c0;
+	uintptr_t primitiveFlags = 0x1be;
+	uintptr_t flagAnchored = 0x2;
+	uintptr_t flagCanCollide = 0x8;
+	uintptr_t flagCanQuery = 0x20;
 
 	std::string robloxVersion = "version-70bb79661b974de9";
 	std::string source = "built-in";

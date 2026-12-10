@@ -15,7 +15,8 @@ namespace {
 
 	bool httpGet(const std::string& url, std::string& body, std::string& error) {
 		std::wstring wideUrl = widen(url);
-		URL_COMPONENTS parts{ sizeof(parts) };
+		URL_COMPONENTS parts{};
+		parts.dwStructSize = sizeof(parts);
 		wchar_t host[256]{}, path[2048]{};
 		parts.lpszHostName = host;
 		parts.dwHostNameLength = 256;
@@ -104,6 +105,7 @@ namespace {
 		Offsets parsed;
 		readOffset(table, "FakeDataModel", "Pointer", parsed.fakeDataModelPointer);
 		readOffset(table, "FakeDataModel", "RealDataModel", parsed.fakeDataModelReal);
+		readOffset(table, "DataModel", "Workspace", parsed.dataModelWorkspace);
 		readOffset(table, "VisualEngine", "Pointer", parsed.visualEnginePointer);
 		readOffset(table, "VisualEngine", "ViewMatrix", parsed.visualEngineViewMatrix);
 		readOffset(table, "Instance", "ChildrenStart", parsed.instanceChildrenStart);
@@ -123,6 +125,13 @@ namespace {
 			|| readOffset(table, "Movement", "PrimitiveRenderPosition", parsed.primitivePosition))
 			parsed.primitiveRotation = parsed.primitivePosition - 0x24;
 		readOffset(table, "Primitive", "CFrame", parsed.primitiveRotation);
+
+		readOffset(table, "BasePart", "Transparency", parsed.basePartTransparency);
+		readOffset(table, "BasePart", "Shape", parsed.basePartShape);
+		readOffset(table, "Primitive", "PrimitiveFlags", parsed.primitiveFlags);
+		readOffset(table, "PrimitiveFlags", "Anchored", parsed.flagAnchored);
+		readOffset(table, "PrimitiveFlags", "CanCollide", parsed.flagCanCollide);
+		readOffset(table, "PrimitiveFlags", "CanQuery", parsed.flagCanQuery);
 
 		if (root.contains("Roblox Version") && root["Roblox Version"].is_string())
 			parsed.robloxVersion = root["Roblox Version"].get<std::string>();

@@ -349,6 +349,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 				changed |= ui::sliderInt(settings.fireMode == static_cast<int>(FireMode::Tap) ? "Click length###hold" : "Minimum hold###hold", &settings.holdMs, 5, 200, "%d ms");
 				changed |= ui::sliderInt("Cooldown", &settings.cooldownMs, 0, 500, "%d ms");
 				ui::endCard();
+				ImGui::Dummy(ImVec2(0, 8 * s));
+				ui::beginCard("WALLS", column);
+				changed |= ui::toggle("Wall check", &settings.wallCheck);
+				if (settings.wallCheck) {
+					changed |= ui::toggle("Shoot through invisible parts", &settings.wallIgnoreInvisible);
+					changed |= ui::toggle("Shoot through non-collidable parts", &settings.wallIgnoreNonCollidable);
+				}
+				ui::endCard();
 				ImGui::EndGroup();
 
 				ImGui::SameLine(0, 12 * s);
@@ -407,9 +415,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 			ImGui::PushFont(ui::fonts().small);
 			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::color::faint));
 			char footer[256];
+			char parts[48] = "";
+			if (status.worldParts >= 0)
+				snprintf(parts, sizeof(parts), "  ·  %d PARTS", status.worldParts);
 			if (status.inGame)
-				snprintf(footer, sizeof(footer), "%d PLAYERS  ·  SCAN %.0f µs  ·  %.0f HZ%s%s", status.players, status.scanMicros, status.scanRate,
-					status.target.empty() ? "" : "  ·  ", status.target.c_str());
+				snprintf(footer, sizeof(footer), "%d PLAYERS%s  ·  SCAN %.0f µs  ·  %.0f HZ%s%s%s", status.players, parts, status.scanMicros, status.scanRate,
+					status.target.empty() ? "" : "  ·  ", status.target.c_str(), status.behindWall ? " (COVER)" : "");
 			else
 				snprintf(footer, sizeof(footer), "%s", status.attached ? "WAITING FOR A GAME" : "OPEN ROBLOX TO ATTACH");
 			ImGui::TextUnformatted(footer);

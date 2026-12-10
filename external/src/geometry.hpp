@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <cfloat>
+#include <cstdint>
 
 struct Vec3 {
 	float x = 0, y = 0, z = 0;
@@ -22,6 +23,8 @@ struct Mat3 {
 	Vec3 transform(const Vec3& v) const {
 		return { m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z, m[6] * v.x + m[7] * v.y + m[8] * v.z };
 	}
+	// World vector -> part-local coordinates (the rotation is orthonormal, so this is the transpose).
+	Vec3 toLocal(const Vec3& v) const { return { axis(0).dot(v), axis(1).dot(v), axis(2).dot(v) }; }
 };
 
 // Row-major view-projection matrix from the VisualEngine: clip = M * (p, 1).
@@ -131,6 +134,100 @@ inline bool intersectBox(const Ray& ray, const Mat3& rotation, const Vec3& cente
 		}
 	}
 
+	distance = tMin;
+	return true;
+}
+
+// Enum.PartType values as stored by BasePart::Shape.
+enum PartShape : uint8_t {
+	ShapeBall = 0,
+	ShapeBlock = 1,
+	ShapeCylinder = 2,
+	ShapeWedge = 3,
+	ShapeCornerWedge = 4,
+};
+
+namespace detail {
+	// Keeps the part of [tMin, tMax] where -h <= o + t*d <= h.
+	inline bool clipSlab(float o, float d, float h, float& tMin, float& tMax) {
+		if (std::fabs(d) < 1e-9f)
+			return o >= -h && o <= h;
+		float t1 = (-h - o) / d, t2 = (h - o) / d;
+		if (t1 > t2) {
+			float swap = t1;
+			t1 = t2;
+			t2 = swap;
+		}
+		tMin = t1 > tMin ? t1 : tMin;
+		tMax = t2 < tMax ? t2 : tMax;
+		return tMin <= tMax;
+	}
+
+	// Keeps the part of [tMin, tMax] where n . (o + t*d) <= 0.
+	inline bool clipHalfSpace(const Vec3& o, const Vec3& d, const Vec3& n, float& tMin, float& tMax) {
+		float no = n.dot(o), nd = n.dot(d);
+		if (std::fabs(nd) < 1e-12f)
+			return no <= 0.f;
+		float t = -no / nd;
+		if (nd > 0.f)
+			tMax = t < tMax ? t : tMax;
+		else
+			tMin = t > tMin ? t : tMin;
+		return tMin <= tMax;
+	}
+
+	// Keeps the part of [tMin, tMax] inside a*t^2 + 2*b*t + c <= 0 (a >= 0).
+	inline bool clipQuadric(float a, float b, float c, float& tMin, float& tMax) {
+		if (a < 1e-12f)
+			return c <= 0.f;
+		float disc = b * b - a * c;
+		if (disc < 0.f)
+			return false;
+		float root = std::sqrt(disc);
+		float t1 = (-b - root) / a, t2 = (-b + root) / a;
+		tMin = t1 > tMin ? t1 : tMin;
+		tMax = t2 < tMax ? t2 : tMax;
+		return tMin <= tMax;
+	}
+}
+
+// Ray against a part's real solid: ball, cylinder (along local X), wedge or box.
+// Corner wedges are treated as their box, which can only make the wall check stricter.
+// A ray that starts inside a part does not hit it, the same rule Roblox raycasts follow.
+inline bool intersectSolid(const Ray& ray, uint8_t shape, const Mat3& rotation, const Vec3& center, const Vec3& half, float maxDistance, float& distance) {
+	Vec3 o = rotation.toLocal(ray.origin - center);
+	Vec3 d = rotation.toLocal(ray.direction);
+	float tMin = -FLT_MAX, tMax = FLT_MAX;
+	bool ok = false;
+
+	switch (shape) {
+	case ShapeBall: {
+		float r = std::fmin(half.x, std::fmin(half.y, half.z));
+		ok = detail::clipQuadric(d.dot(d), o.dot(d), o.dot(o) - r * r, tMin, tMax);
+		break;
+	}
+	case ShapeCylinder: {
+		float r = std::fmin(half.y, half.z);
+		ok = detail::clipSlab(o.x, d.x, half.x, tMin, tMax)
+			&& detail::clipQuadric(d.y * d.y + d.z * d.z, o.y * d.y + o.z * d.z, o.y * o.y + o.z * o.z - r * r, tMin, tMax);
+		break;
+	}
+	case ShapeWedge:
+		// Full bottom and back (+Z) faces; the slope runs from the top back edge to the bottom front edge.
+		ok = detail::clipSlab(o.x, d.x, half.x, tMin, tMax)
+			&& detail::clipSlab(o.y, d.y, half.y, tMin, tMax)
+			&& detail::clipSlab(o.z, d.z, half.z, tMin, tMax)
+			&& detail::clipHalfSpace(o, d, { 0.f, half.z, -half.y }, tMin, tMax);
+		break;
+	default:
+		ok = detail::clipSlab(o.x, d.x, half.x, tMin, tMax)
+			&& detail::clipSlab(o.y, d.y, half.y, tMin, tMax)
+			&& detail::clipSlab(o.z, d.z, half.z, tMin, tMax);
+		break;
+	}
+
+	if (!ok || tMin < 0.f || tMin > maxDistance)
+		return false;
 	distance = tMin;
 	return true;
 }

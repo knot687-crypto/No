@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 enum HitboxGroup : uint8_t {
@@ -23,6 +24,7 @@ struct PartRef {
 
 struct Target {
 	uintptr_t player = 0;
+	uintptr_t character = 0;
 	bool teammate = false;
 	uintptr_t humanoid = 0;
 	std::string name;
@@ -34,7 +36,9 @@ struct Snapshot {
 	bool valid = false;
 	Offsets offsets;
 	uintptr_t visualEngine = 0;
+	uintptr_t workspace = 0;
 	uintptr_t localCharacter = 0;
+	std::vector<uintptr_t> characters; // every player's character, never treated as a wall
 	std::vector<Target> enemies;
 	std::string processVersion;
 };
@@ -43,6 +47,26 @@ struct PartState {
 	Mat3 rotation;
 	Vec3 position;
 	Vec3 size;
+};
+
+// A map part that can stand between the camera and a target.
+struct Occluder {
+	Mat3 rotation;
+	Vec3 position;
+	Vec3 half;
+	float radius = 0; // bounding sphere, for a cheap reject before the exact test
+	float transparency = 0;
+	uint8_t shape = ShapeBlock;
+	bool canQuery = true;
+	bool canCollide = true;
+};
+
+struct WorldSnapshot {
+	uintptr_t workspace = 0;
+	std::vector<Occluder> occluders;
+	size_t moving = 0;
+	double walkMs = 0;
+	bool truncated = false;
 };
 
 class Roblox {
@@ -60,23 +84,51 @@ public:
 	void refresh();
 	std::shared_ptr<const Snapshot> snapshot() const;
 
+	// Owned by the world thread. A walk re-reads the Workspace tree; otherwise only moving parts are re-read.
+	void refreshWorld(bool walk);
+	std::shared_ptr<const WorldSnapshot> world() const;
+
 	// Hot-path reads take the offsets captured in the snapshot they came from.
 	bool readViewMatrix(const Snapshot& snap, ViewMatrix& out) const;
 	bool readPart(const Offsets& o, uintptr_t primitive, PartState& out) const;
 	float readHealth(const Offsets& o, uintptr_t humanoid) const;
 
 private:
-	std::vector<uintptr_t> children(uintptr_t instance) const;
-	std::string name(uintptr_t instance) const;
-	std::string className(uintptr_t instance);
-	uintptr_t findChildOfClass(uintptr_t instance, const char* cls);
+	struct WorldPart {
+		uintptr_t primitive = 0;
+		uint8_t shape = ShapeBlock;
+		bool anchored = true;
+		bool canQuery = true;
+		bool canCollide = true;
+		float transparency = 0;
+		bool stateValid = false;
+		PartState state{};
+	};
+
+	std::vector<uintptr_t> children(const Offsets& o, uintptr_t instance) const;
+	std::string name(const Offsets& o, uintptr_t instance) const;
+	std::string className(const Offsets& o, uintptr_t instance);
+	uintptr_t findChildOfClass(const Offsets& o, uintptr_t instance, const char* cls);
 	std::string versionOfProcess() const;
+	void walkWorld(const Snapshot& snap);
+	void publishWorld(uintptr_t workspace);
 
 	std::atomic<bool> attachedFlag = false;
 	std::atomic<HWND> windowHandle = nullptr;
 	mutable std::mutex snapshotLock;
 	std::shared_ptr<const Snapshot> current = std::make_shared<Snapshot>();
+
+	std::mutex classLock;
 	std::unordered_map<uintptr_t, std::string> classNames;
+
+	// World thread only.
+	std::vector<WorldPart> worldParts;
+	uintptr_t worldWorkspace = 0;
+	double lastWalkMs = 0;
+	bool lastWalkTruncated = false;
+
+	mutable std::mutex worldLock;
+	std::shared_ptr<const WorldSnapshot> currentWorld = std::make_shared<WorldSnapshot>();
 };
 
 uint8_t hitboxGroupFor(const std::string& partName);

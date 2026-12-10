@@ -13,6 +13,8 @@ struct TriggerStatus {
 	bool onTarget = false;
 	bool firing = false;
 	int players = 0;
+	int worldParts = 0;
+	bool behindWall = false;
 	std::string target;
 	float distance = 0;
 	double scanMicros = 0;
@@ -42,19 +44,22 @@ private:
 	struct Hit {
 		bool found = false;
 		bool valid = false;
+		bool blocked = false;
 		uintptr_t primitive = 0;
 		std::string name;
 		float distance = 0;
 	};
 
 	void cacheLoop();
+	void worldLoop();
 	void scanLoop();
-	Hit evaluate(const Settings& s, const Snapshot& snap, HWND window) const;
+	Hit evaluate(const Settings& s, const Snapshot& snap, const WorldSnapshot& world, HWND window) const;
+	static bool occluded(const Settings& s, const WorldSnapshot& world, const Ray& ray, float distance);
 	bool activationHeld(const Settings& s);
 	void setButton(bool down);
 
 	Roblox& roblox;
-	std::thread cacheThread, scanThread;
+	std::thread cacheThread, worldThread, scanThread;
 	std::atomic<bool> running = false;
 	std::atomic<bool> reloadRequested = true;
 	std::atomic<uintptr_t> lastHitPrimitive = 0;
