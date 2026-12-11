@@ -14,6 +14,8 @@ struct TriggerStatus {
 	bool firing = false;
 	int players = 0;
 	int worldParts = 0;
+	bool layoutKnown = false;
+	std::string layoutDetail;
 	bool behindWall = false;
 	std::string target;
 	float distance = 0;
@@ -38,6 +40,8 @@ public:
 	void reloadOffsets() { reloadRequested = true; }
 
 	TriggerStatus status() const;
+	// Plain-text report of what was found in memory, for troubleshooting.
+	std::string debugReport() const;
 	uintptr_t hitPrimitive() const { return lastHitPrimitive.load(); }
 
 private:

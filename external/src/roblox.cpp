@@ -1,4 +1,6 @@
 #include "roblox.hpp"
+#include "calibrate.hpp"
+#include <cstdio>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -27,6 +29,7 @@ bool Roblox::ensureAttached() {
 	if (attachedFlag) {
 		attachedFlag = false;
 		windowHandle = nullptr;
+		layout = {};
 		{
 			std::lock_guard lock(classLock);
 			classNames.clear();
@@ -106,15 +109,98 @@ uintptr_t Roblox::findChildOfClass(const Offsets& o, uintptr_t instance, const c
 	return 0;
 }
 
+void Roblox::calibrate(const Offsets& o, const std::vector<std::vector<PendingPart>>& characters) {
+	// Up to 8 characters and 48 parts are plenty to rule out a wrong layout.
+	std::vector<PendingPart> parts;
+	std::vector<size_t> owner;
+	for (size_t c = 0; c < characters.size() && c < 8; c++)
+		for (const PendingPart& part : characters[c])
+			if (parts.size() < 48) {
+				parts.push_back(part);
+				owner.push_back(c);
+			}
+	if (parts.size() < 4) {
+		layout.detail = "waiting for a character";
+		return;
+	}
+
+	auto readSamples = [&](uintptr_t primitiveOffset, std::vector<LayoutSample>& samples) {
+		samples.clear();
+		for (size_t i = 0; i < parts.size(); i++) {
+			uintptr_t primitive = memory.read<uintptr_t>(parts[i].part + primitiveOffset);
+			if (primitive < 0x10000)
+				return false;
+			LayoutSample sample;
+			sample.block.resize(kPrimitiveBlock);
+			sample.character = owner[i];
+			sample.root = parts[i].root;
+			if (!memory.readRaw(primitive, sample.block.data(), kPrimitiveBlock))
+				return false;
+			samples.push_back(std::move(sample));
+		}
+		return true;
+	};
+
+	// Raw memory for the report: the part object and the primitive the dump points at.
+	{
+		const PendingPart* probe = &parts.front();
+		for (const PendingPart& part : parts)
+			if (part.root)
+				probe = &part;
+		std::vector<uint8_t> object(0x300);
+		memory.readRaw(probe->part, object.data(), object.size());
+		char head[160];
+		snprintf(head, sizeof(head), "part 0x%llX (%s), BasePart::Primitive at +0x%llX\n", static_cast<unsigned long long>(probe->part),
+			probe->root ? "HumanoidRootPart" : "body part", static_cast<unsigned long long>(o.basePartPrimitive));
+		layout.debug = std::string(head) + "-- part object --\n" + describeBlock(object, object.size());
+		uintptr_t primitive = memory.read<uintptr_t>(probe->part + o.basePartPrimitive);
+		std::vector<uint8_t> block(kPrimitiveBlock);
+		if (primitive && memory.readRaw(primitive, block.data(), block.size()))
+			layout.debug += "-- primitive --\n" + describeBlock(block, block.size());
+		else
+			layout.debug += "-- primitive unreadable --\n";
+	}
+
+	std::vector<LayoutSample> samples;
+	std::vector<uintptr_t> primitiveOffsets = { o.basePartPrimitive };
+	for (uintptr_t offset = 0x8; offset < 0x400; offset += 8)
+		if (offset != o.basePartPrimitive)
+			primitiveOffsets.push_back(offset);
+
+	for (uintptr_t primitiveOffset : primitiveOffsets) {
+		if (!readSamples(primitiveOffset, samples))
+			continue;
+		size_t cframe = 0, size = 0;
+		if (!findCFrame(samples, o.primitiveRotation, cframe) || !findSize(samples, o.primitiveSize, cframe, size))
+			continue;
+
+		layout.known = true;
+		layout.primitive = primitiveOffset;
+		layout.rotation = cframe;
+		layout.size = size;
+		bool fromDump = primitiveOffset == o.basePartPrimitive && cframe == o.primitiveRotation && size == o.primitiveSize;
+		char text[160];
+		snprintf(text, sizeof(text), "Primitive +0x%llX  CFrame 0x%llX  Size 0x%llX  (%s, %zu parts)",
+			static_cast<unsigned long long>(primitiveOffset), static_cast<unsigned long long>(cframe), static_cast<unsigned long long>(size),
+			fromDump ? "dump confirmed" : "found by scan", parts.size());
+		layout.detail = text;
+		return;
+	}
+
+	char text[96];
+	snprintf(text, sizeof(text), "no layout matched %zu parts", parts.size());
+	layout.detail = text;
+}
+
 void Roblox::refresh() {
-	const Offsets o = offsets;
+	Offsets o = offsets;
 	auto next = std::make_shared<Snapshot>();
-	next->offsets = o;
 	next->processVersion = versionOfProcess();
 
 	uintptr_t base = memory.base();
 	uintptr_t fake = memory.read<uintptr_t>(base + o.fakeDataModelPointer);
 	uintptr_t dataModel = fake ? memory.read<uintptr_t>(fake + o.fakeDataModelReal) : 0;
+	next->dataModel = dataModel;
 	next->visualEngine = memory.read<uintptr_t>(base + o.visualEnginePointer);
 
 	if (dataModel) {
@@ -125,11 +211,38 @@ void Roblox::refresh() {
 	uintptr_t players = dataModel ? findChildOfClass(o, dataModel, "Players") : 0;
 	uintptr_t localPlayer = players ? memory.read<uintptr_t>(players + o.playersLocalPlayer) : 0;
 
+	// Body parts of one character, plus its root part for the layout check.
+	auto collectParts = [&](uintptr_t character, uintptr_t* humanoid) {
+		std::vector<PendingPart> out;
+		for (uintptr_t child : children(o, character)) {
+			std::string cls = className(o, child);
+			if (cls == "Humanoid") {
+				if (humanoid)
+					*humanoid = child;
+				continue;
+			}
+			if (cls != "Part" && cls != "MeshPart")
+				continue;
+			std::string partName = name(o, child);
+			uint8_t group = hitboxGroupFor(partName);
+			bool root = partName == "HumanoidRootPart";
+			if (group || root)
+				out.push_back({ child, group, root });
+		}
+		return out;
+	};
+
+	std::vector<std::pair<Target, std::vector<PendingPart>>> pending;
+	std::vector<std::vector<PendingPart>> layoutCharacters;
+
 	if (players && localPlayer && next->visualEngine) {
 		next->valid = true;
 		next->localCharacter = memory.read<uintptr_t>(localPlayer + o.playerCharacter);
-		if (next->localCharacter)
+		if (next->localCharacter) {
 			next->characters.push_back(next->localCharacter);
+			if (!layout.known)
+				layoutCharacters.push_back(collectParts(next->localCharacter, nullptr));
+		}
 		uintptr_t localTeam = memory.read<uintptr_t>(localPlayer + o.playerTeam);
 
 		for (uintptr_t player : children(o, players)) {
@@ -148,25 +261,39 @@ void Roblox::refresh() {
 			target.character = character;
 			target.teammate = localTeam && team == localTeam;
 			target.name = name(o, player);
-
-			for (uintptr_t child : children(o, character)) {
-				std::string cls = className(o, child);
-				if (cls == "Humanoid") {
-					target.humanoid = child;
-					continue;
-				}
-				if (cls != "Part" && cls != "MeshPart")
-					continue;
-
-				uint8_t group = hitboxGroupFor(name(o, child));
-				uintptr_t primitive = group ? memory.read<uintptr_t>(child + o.basePartPrimitive) : 0;
-				if (primitive)
-					target.parts.push_back({ primitive, group });
-			}
-
-			if (target.humanoid && !target.parts.empty())
-				next->enemies.push_back(std::move(target));
+			std::vector<PendingPart> parts = collectParts(character, &target.humanoid);
+			if (!layout.known)
+				layoutCharacters.push_back(parts);
+			pending.emplace_back(std::move(target), std::move(parts));
 		}
+	}
+
+	// Verify (or find) the Primitive layout once per attach, retrying every 2 s until it is found.
+	if (!layout.known && !layoutCharacters.empty() && layout.skipped-- <= 0) {
+		calibrate(o, layoutCharacters);
+		layout.skipped = layout.known ? 0 : 20;
+	}
+	if (layout.known) {
+		o.basePartPrimitive = layout.primitive;
+		o.primitiveRotation = layout.rotation;
+		o.primitivePosition = layout.rotation + 36;
+		o.primitiveSize = layout.size;
+	}
+	next->offsets = o;
+	next->layoutKnown = layout.known;
+	next->layoutDetail = layout.detail;
+	next->layoutDebug = layout.debug;
+
+	for (auto& [target, parts] : pending) {
+		for (const PendingPart& part : parts) {
+			if (!part.group)
+				continue;
+			uintptr_t primitive = memory.read<uintptr_t>(part.part + o.basePartPrimitive);
+			if (primitive)
+				target.parts.push_back({ primitive, part.group });
+		}
+		if (target.humanoid && !target.parts.empty())
+			next->enemies.push_back(std::move(target));
 	}
 
 	std::lock_guard lock(snapshotLock);

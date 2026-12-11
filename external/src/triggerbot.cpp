@@ -1,5 +1,6 @@
 #include "triggerbot.hpp"
 #include <chrono>
+#include <cstdio>
 #include <timeapi.h>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -43,6 +44,43 @@ TriggerStatus Triggerbot::status() const {
 	return state;
 }
 
+std::string Triggerbot::debugReport() const {
+	TriggerStatus st = status();
+	auto snap = roblox.snapshot();
+	auto world = roblox.world();
+	const Offsets& o = snap->offsets;
+
+	auto hex = [](uintptr_t value) {
+		char text[32];
+		snprintf(text, sizeof(text), "0x%llX", static_cast<unsigned long long>(value));
+		return std::string(text);
+	};
+
+	std::string r = "Onyx debug report\n";
+	r += "client " + (st.processVersion.empty() ? std::string("?") : st.processVersion) + ", dump " + st.offsetVersion + ", offsets " + st.offsetSource + "\n";
+	r += "attached " + std::to_string(st.attached) + ", in game " + std::to_string(snap->valid) + "\n";
+	r += "DataModel " + hex(snap->dataModel) + ", Workspace " + hex(snap->workspace) + ", VisualEngine " + hex(snap->visualEngine) + "\n";
+	r += "local character " + hex(snap->localCharacter) + ", characters " + std::to_string(snap->characters.size())
+		+ ", targets " + std::to_string(snap->enemies.size()) + "\n";
+	size_t partRefs = 0, readable = 0;
+	for (const Target& target : snap->enemies)
+		for (const PartRef& part : target.parts) {
+			partRefs++;
+			PartState state;
+			readable += roblox.readPart(o, part.primitive, state);
+		}
+	r += "target parts " + std::to_string(partRefs) + ", readable " + std::to_string(readable) + "\n";
+	r += "layout: " + snap->layoutDetail + "\n";
+	r += "using Primitive +" + hex(o.basePartPrimitive) + ", CFrame " + hex(o.primitiveRotation) + ", Position " + hex(o.primitivePosition)
+		+ ", Size " + hex(o.primitiveSize) + "\n";
+	char walk[96];
+	snprintf(walk, sizeof(walk), "map parts %zu (moving %zu), walk %.1f ms%s\n", world->occluders.size(), world->moving, world->walkMs,
+		world->truncated ? ", truncated" : "");
+	r += walk;
+	r += "\n" + snap->layoutDebug;
+	return r;
+}
+
 void Triggerbot::cacheLoop() {
 	while (running) {
 		if (reloadRequested.exchange(false)) {
@@ -57,6 +95,7 @@ void Triggerbot::cacheLoop() {
 			}
 			OffsetsLoadResult loaded = loadOffsets(urls);
 			roblox.offsets = loaded.offsets;
+			roblox.resetLayout();
 
 			std::lock_guard lock(statusLock);
 			state.offsetSource = loaded.offsets.source;
@@ -251,7 +290,8 @@ void Triggerbot::scanLoop() {
 		HWND window = roblox.window();
 		bool focused = !s.requireFocus || (window && GetForegroundWindow() == window);
 		bool activated = activationHeld(s);
-		bool armed = s.enabled && roblox.attached() && snap->valid && window && focused && activated;
+		// Never fire on an unverified part layout: wrong offsets must mean no shots, not random ones.
+		bool armed = s.enabled && roblox.attached() && snap->valid && snap->layoutKnown && window && focused && activated;
 
 		Hit hit;
 		if (armed) {
@@ -321,6 +361,8 @@ void Triggerbot::scanLoop() {
 			state.players = static_cast<int>(snap->enemies.size());
 			state.worldParts = s.wallCheck ? static_cast<int>(world->occluders.size()) : -1;
 			state.behindWall = hit.blocked;
+			state.layoutKnown = snap->layoutKnown;
+			state.layoutDetail = snap->layoutDetail;
 			state.target = hit.found ? hit.name : std::string{};
 			state.distance = hit.distance;
 			state.scanMicros = scanMicros;

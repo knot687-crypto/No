@@ -25,6 +25,12 @@ projectone.lol sits behind a Cloudflare challenge, so a plain HTTP request is us
 
 Fields the dumper leaves at `0x0` keep their last known value. Primitive rotation is read 0x24 before `Movement::PrimitiveRenderPosition`, which is the part's position.
 
+## Part layout check
+
+The dump lists Primitive CFrame and Position as `0x0`, so the offsets that locate a part in the world can't be taken on trust. After attaching, Onyx reads your character's and other players' parts and checks the dump layout against them. A valid layout has a clean rotation matrix, a sane position, parts of one character close together, and a HumanoidRootPart that is 2 x 2 x 1. If the dump layout fails, Onyx searches the part and primitive memory for one that passes. It never fires until a layout is verified.
+
+**Settings → Offsets → Parts** shows the result. Hover it for the offsets in use. If it stays **not found**, press **Copy debug info** and send the text: it holds the addresses found and the raw memory around a live part.
+
 ## How a shot is decided
 
 Every ~0.5 ms, while armed:

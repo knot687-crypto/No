@@ -24,6 +24,7 @@ add_executable(Onyx WIN32
 	src/triggerbot.cpp
 	src/ui.cpp
 	src/config.cpp
+	src/calibrate.cpp
 	${imgui_SOURCE_DIR}/imgui.cpp
 	${imgui_SOURCE_DIR}/imgui_draw.cpp
 	${imgui_SOURCE_DIR}/imgui_tables.cpp

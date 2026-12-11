@@ -401,11 +401,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 				ui::infoRow("Client", versionKnown ? status.processVersion.c_str() : "not running",
 					!versionKnown ? ui::color::faint : versionMatch ? ui::color::good : ui::color::bad);
 				ui::infoRow("URL", settings.offsetUrls.empty() ? "none" : settings.offsetUrls.front().c_str());
+				ui::infoRow("Parts", !status.inGame ? "not in a game" : status.layoutKnown ? "verified" : "not found",
+					!status.inGame ? ui::color::faint : status.layoutKnown ? ui::color::good : ui::color::bad);
+				if (ImGui::IsItemHovered() && !status.layoutDetail.empty())
+					ImGui::SetTooltip("%s", status.layoutDetail.c_str());
 				ImGui::Dummy(ImVec2(0, 6 * s));
 				if (ui::button("Reload offsets", column - 32 * s))
 					trigger.reloadOffsets();
 				if (ImGui::IsItemHovered() && !status.offsetDetail.empty())
 					ImGui::SetTooltip("%s", status.offsetDetail.c_str());
+				ImGui::Dummy(ImVec2(0, 4 * s));
+				if (ui::button("Copy debug info", column - 32 * s))
+					ImGui::SetClipboardText(trigger.debugReport().c_str());
 				ui::endCard();
 				ImGui::EndGroup();
 			}

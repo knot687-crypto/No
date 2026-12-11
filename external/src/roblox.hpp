@@ -41,6 +41,11 @@ struct Snapshot {
 	std::vector<uintptr_t> characters; // every player's character, never treated as a wall
 	std::vector<Target> enemies;
 	std::string processVersion;
+
+	uintptr_t dataModel = 0;
+	bool layoutKnown = false;   // Primitive CFrame/Size offsets verified against live parts
+	std::string layoutDetail;
+	std::string layoutDebug;    // raw memory around a live part, for the debug report
 };
 
 struct PartState {
@@ -82,6 +87,8 @@ public:
 
 	// Walks DataModel -> Players -> characters. Call at a low rate.
 	void refresh();
+	// Forget the verified Primitive layout (after new offsets are loaded).
+	void resetLayout() { layout = {}; }
 	std::shared_ptr<const Snapshot> snapshot() const;
 
 	// Owned by the world thread. A walk re-reads the Workspace tree; otherwise only moving parts are re-read.
@@ -105,6 +112,22 @@ private:
 		PartState state{};
 	};
 
+	struct PendingPart {
+		uintptr_t part = 0;
+		uint8_t group = 0;
+		bool root = false;
+	};
+
+	struct Layout {
+		bool known = false;
+		uintptr_t primitive = 0, rotation = 0, size = 0;
+		std::string detail = "waiting for a character";
+		std::string debug;
+		int skipped = 0;
+	};
+
+	void calibrate(const Offsets& o, const std::vector<std::vector<PendingPart>>& characters);
+
 	std::vector<uintptr_t> children(const Offsets& o, uintptr_t instance) const;
 	std::string name(const Offsets& o, uintptr_t instance) const;
 	std::string className(const Offsets& o, uintptr_t instance);
@@ -115,6 +138,7 @@ private:
 
 	std::atomic<bool> attachedFlag = false;
 	std::atomic<HWND> windowHandle = nullptr;
+	Layout layout; // cache thread only
 	mutable std::mutex snapshotLock;
 	std::shared_ptr<const Snapshot> current = std::make_shared<Snapshot>();
 
