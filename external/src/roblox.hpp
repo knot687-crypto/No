@@ -120,7 +120,7 @@ private:
 
 	struct Layout {
 		bool known = false;
-		uintptr_t primitive = 0, rotation = 0, size = 0;
+		uintptr_t primitive = 0, rotation = 0, position = 0, size = 0;
 		std::string detail = "waiting for a character";
 		std::string debug;
 		int skipped = 0;

@@ -23,11 +23,13 @@ On start (and on **Settings → Reload offsets**) Onyx loads offsets in this ord
 
 projectone.lol sits behind a Cloudflare challenge, so a plain HTTP request is usually refused. When that happens Onyx says so (hover **Reload offsets**) and falls back. After a Roblox update, drop the new `offsets.json` (decimal or hex dump) next to the exe and press **Reload offsets**. The Settings tab shows the dump version and the running client version, red when they differ.
 
-Fields the dumper leaves at `0x0` keep their last known value. Primitive rotation is read 0x24 before `Movement::PrimitiveRenderPosition`, which is the part's position.
+Both dump formats are read: projectone.lol and [RbxDumperV2](https://git.imtheo.lol/theo/RbxDumperV2). For RbxDumperV2, copy `version-xxxxxxxx/Offsets.json` from its output folder next to `Onyx.exe`, rename it to `offsets.json` and press **Reload offsets**. Its separate `Primitive.Rotation` and `Primitive.Position`, `Player.ModelInstance` and `Instance.NameContainer` names are understood.
+
+Fields a dump leaves at `0x0` keep their last known value. When a dump has no `Primitive.Rotation`, the rotation is assumed to sit 0x24 before the position. Either way the layout is checked against live parts (below).
 
 ## Part layout check
 
-The dump lists Primitive CFrame and Position as `0x0`, so the offsets that locate a part in the world can't be taken on trust. After attaching, Onyx reads your character's and other players' parts and checks the dump layout against them. A valid layout has a clean rotation matrix, a sane position, parts of one character close together, and a HumanoidRootPart that is 2 x 2 x 1. If the dump layout fails, Onyx searches the part and primitive memory for one that passes. It never fires until a layout is verified.
+The offsets that place a part in the world (Primitive rotation, position and size) can't be taken on trust: projectone's dump leaves them at `0x0`. After attaching, Onyx reads your character's and other players' parts and checks the dump layout against them. A valid layout has a clean rotation matrix, a HumanoidRootPart that is 2 x 2 x 1, parts of one character close together, and each head above its root part along the root's up axis. If the dump layout fails, Onyx searches the part and primitive memory: rotation first, then size, then position. It never fires until a layout is verified.
 
 **Settings → Offsets → Parts** shows the result. Hover it for the offsets in use. If it stays **not found**, press **Copy debug info** and send the text: it holds the addresses found and the raw memory around a live part.
 

@@ -13,7 +13,8 @@ struct Offsets {
 
 	uintptr_t instanceChildrenStart = 0x70;
 	uintptr_t instanceChildrenEnd = 0x8;
-	uintptr_t instanceName = 0x68;
+	uintptr_t instanceName = 0x68;      // pointer to the name container
+	uintptr_t instanceNameField = 0x0;  // std::string inside that container
 	uintptr_t instanceClassDescriptor = 0x18;
 	uintptr_t classDescriptorName = 0x8;
 

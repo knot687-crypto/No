@@ -110,25 +110,43 @@ namespace {
 		readOffset(table, "VisualEngine", "ViewMatrix", parsed.visualEngineViewMatrix);
 		readOffset(table, "Instance", "ChildrenStart", parsed.instanceChildrenStart);
 		readOffset(table, "Instance", "ChildrenEnd", parsed.instanceChildrenEnd);
-		readOffset(table, "Instance", "Name", parsed.instanceName);
+		// projectone writes Name = NameContainer = pointer; RbxDumperV2 writes NameContainer = pointer
+		// and Name = the string's offset inside it.
+		uintptr_t nameContainer = 0, nameField = 0;
+		bool hasContainer = readOffset(table, "Instance", "NameContainer", nameContainer);
+		bool hasName = readOffset(table, "Instance", "Name", nameField);
+		if (hasContainer) {
+			parsed.instanceName = nameContainer;
+			parsed.instanceNameField = hasName && nameField != nameContainer ? nameField : 0;
+		}
+		else if (hasName) {
+			parsed.instanceName = nameField;
+		}
 		readOffset(table, "Instance", "ClassDescriptor", parsed.instanceClassDescriptor);
-		readOffset(table, "ClassDescriptor", "ClassName", parsed.classDescriptorName);
-		readOffset(table, "Players", "LocalPlayer", parsed.playersLocalPlayer);
-		readOffset(table, "Player", "Character", parsed.playerCharacter);
+		if (!readOffset(table, "ClassDescriptor", "ClassName", parsed.classDescriptorName))
+			readOffset(table, "Instance", "ClassName", parsed.classDescriptorName);
+		if (!readOffset(table, "Players", "LocalPlayer", parsed.playersLocalPlayer))
+			readOffset(table, "Player", "LocalPlayer", parsed.playersLocalPlayer);
+		if (!readOffset(table, "Player", "Character", parsed.playerCharacter))
+			readOffset(table, "Player", "ModelInstance", parsed.playerCharacter);
 		readOffset(table, "Player", "Team", parsed.playerTeam);
 		readOffset(table, "Humanoid", "Health", parsed.humanoidHealth);
 		readOffset(table, "BasePart", "Primitive", parsed.basePartPrimitive);
 		readOffset(table, "Primitive", "Size", parsed.primitiveSize);
 
-		// Primitive position is published as Movement::PrimitiveRenderPosition; the 3x3 rotation sits right before it.
-		if (readOffset(table, "Primitive", "Position", parsed.primitivePosition)
-			|| readOffset(table, "Movement", "PrimitiveRenderPosition", parsed.primitivePosition))
+		// Position and rotation are separate fields in RbxDumperV2 dumps. Older dumps only give
+		// Movement::PrimitiveRenderPosition; then the rotation is assumed to sit right before it.
+		// Either way the layout is checked against live parts before any shot.
+		bool hasPosition = readOffset(table, "Primitive", "Position", parsed.primitivePosition)
+			|| readOffset(table, "Movement", "PrimitiveRenderPosition", parsed.primitivePosition);
+		if (!readOffset(table, "Primitive", "Rotation", parsed.primitiveRotation)
+			&& !readOffset(table, "Primitive", "CFrame", parsed.primitiveRotation) && hasPosition)
 			parsed.primitiveRotation = parsed.primitivePosition - 0x24;
-		readOffset(table, "Primitive", "CFrame", parsed.primitiveRotation);
 
 		readOffset(table, "BasePart", "Transparency", parsed.basePartTransparency);
 		readOffset(table, "BasePart", "Shape", parsed.basePartShape);
-		readOffset(table, "Primitive", "PrimitiveFlags", parsed.primitiveFlags);
+		if (!readOffset(table, "Primitive", "PrimitiveFlags", parsed.primitiveFlags))
+			readOffset(table, "Primitive", "Flags", parsed.primitiveFlags);
 		readOffset(table, "PrimitiveFlags", "Anchored", parsed.flagAnchored);
 		readOffset(table, "PrimitiveFlags", "CanCollide", parsed.flagCanCollide);
 		readOffset(table, "PrimitiveFlags", "CanQuery", parsed.flagCanQuery);

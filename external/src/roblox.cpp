@@ -78,7 +78,7 @@ std::vector<uintptr_t> Roblox::children(const Offsets& o, uintptr_t instance) co
 
 std::string Roblox::name(const Offsets& o, uintptr_t instance) const {
 	uintptr_t pointer = memory.read<uintptr_t>(instance + o.instanceName);
-	return pointer ? memory.readString(pointer) : std::string{};
+	return pointer ? memory.readString(pointer + o.instanceNameField) : std::string{};
 }
 
 std::string Roblox::className(const Offsets& o, uintptr_t instance) {
@@ -131,10 +131,15 @@ void Roblox::calibrate(const Offsets& o, const std::vector<std::vector<PendingPa
 			if (primitive < 0x10000)
 				return false;
 			LayoutSample sample;
-			sample.block.resize(kPrimitiveBlock);
+			sample.block.assign(kPrimitiveBlock, 0);
 			sample.character = owner[i];
 			sample.root = parts[i].root;
-			if (!memory.readRaw(primitive, sample.block.data(), kPrimitiveBlock))
+			sample.head = parts[i].group == GroupHead;
+			// Read in chunks so an unmapped tail does not discard the whole primitive.
+			bool any = false;
+			for (size_t chunk = 0; chunk < kPrimitiveBlock; chunk += 0x200)
+				any |= memory.readRaw(primitive + chunk, sample.block.data() + chunk, 0x200);
+			if (!any)
 				return false;
 			samples.push_back(std::move(sample));
 		}
@@ -154,7 +159,7 @@ void Roblox::calibrate(const Offsets& o, const std::vector<std::vector<PendingPa
 			probe->root ? "HumanoidRootPart" : "body part", static_cast<unsigned long long>(o.basePartPrimitive));
 		layout.debug = std::string(head) + "-- part object --\n" + describeBlock(object, object.size());
 		uintptr_t primitive = memory.read<uintptr_t>(probe->part + o.basePartPrimitive);
-		std::vector<uint8_t> block(kPrimitiveBlock);
+		std::vector<uint8_t> block(0x600);
 		if (primitive && memory.readRaw(primitive, block.data(), block.size()))
 			layout.debug += "-- primitive --\n" + describeBlock(block, block.size());
 		else
@@ -170,18 +175,20 @@ void Roblox::calibrate(const Offsets& o, const std::vector<std::vector<PendingPa
 	for (uintptr_t primitiveOffset : primitiveOffsets) {
 		if (!readSamples(primitiveOffset, samples))
 			continue;
-		size_t cframe = 0, size = 0;
-		if (!findCFrame(samples, o.primitiveRotation, cframe) || !findSize(samples, o.primitiveSize, cframe, size))
+		PrimitiveLayoutResult found;
+		if (!findLayout(samples, o.primitiveRotation, o.primitivePosition, o.primitiveSize, found))
 			continue;
 
 		layout.known = true;
 		layout.primitive = primitiveOffset;
-		layout.rotation = cframe;
-		layout.size = size;
-		bool fromDump = primitiveOffset == o.basePartPrimitive && cframe == o.primitiveRotation && size == o.primitiveSize;
-		char text[160];
-		snprintf(text, sizeof(text), "Primitive +0x%llX  CFrame 0x%llX  Size 0x%llX  (%s, %zu parts)",
-			static_cast<unsigned long long>(primitiveOffset), static_cast<unsigned long long>(cframe), static_cast<unsigned long long>(size),
+		layout.rotation = found.rotation;
+		layout.position = found.position;
+		layout.size = found.size;
+		bool fromDump = primitiveOffset == o.basePartPrimitive && found.rotation == o.primitiveRotation
+			&& found.position == o.primitivePosition && found.size == o.primitiveSize;
+		char text[200];
+		snprintf(text, sizeof(text), "Primitive +0x%llX  Rotation 0x%zX  Position 0x%zX  Size 0x%zX  (%s, %zu parts)",
+			static_cast<unsigned long long>(primitiveOffset), found.rotation, found.position, found.size,
 			fromDump ? "dump confirmed" : "found by scan", parts.size());
 		layout.detail = text;
 		return;
@@ -276,7 +283,7 @@ void Roblox::refresh() {
 	if (layout.known) {
 		o.basePartPrimitive = layout.primitive;
 		o.primitiveRotation = layout.rotation;
-		o.primitivePosition = layout.rotation + 36;
+		o.primitivePosition = layout.position;
 		o.primitiveSize = layout.size;
 	}
 	next->offsets = o;
@@ -464,10 +471,10 @@ bool Roblox::readPart(const Offsets& o, uintptr_t primitive, PartState& out) con
 	// One read covering rotation, position and size.
 	uintptr_t low = std::min({ o.primitiveRotation, o.primitivePosition, o.primitiveSize });
 	uintptr_t high = std::max({ o.primitiveRotation + 36, o.primitivePosition + 12, o.primitiveSize + 12 });
-	if (high - low > 0x400)
+	if (high - low > 0x1000)
 		return false;
 
-	uint8_t buffer[0x400];
+	uint8_t buffer[0x1000];
 	if (!memory.readRaw(primitive + low, buffer, high - low))
 		return false;
 

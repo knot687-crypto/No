@@ -37,50 +37,118 @@ namespace {
 	bool near(float a, float b, float ratio) { return std::fabs(a - b) <= std::fabs(b) * ratio; }
 }
 
-bool cframeFits(const std::vector<LayoutSample>& samples, size_t offset) {
-	if (samples.size() < 3 || offset % 4 || offset + 48 > kPrimitiveBlock)
+namespace {
+	bool overlaps(size_t a, size_t aLength, size_t b, size_t bLength) { return a < b + bLength && b < a + aLength; }
+
+	bool isIdentity(const LayoutSample& s, size_t offset) {
+		static const float identity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+		float m[9];
+		memcpy(m, s.block.data() + offset, sizeof(m));
+		for (int i = 0; i < 9; i++)
+			if (std::fabs(m[i] - identity[i]) > 1e-4f)
+				return false;
+		return true;
+	}
+}
+
+bool rotationFits(const std::vector<LayoutSample>& samples, size_t offset) {
+	if (samples.size() < 3 || offset % 4 || offset + 36 > kPrimitiveBlock)
+		return false;
+	size_t identities = 0;
+	for (const LayoutSample& s : samples) {
+		if (s.block.size() < kPrimitiveBlock || !rotationAt(s, offset))
+			return false;
+		identities += isIdentity(s, offset);
+	}
+	// Live characters almost never all face exactly along the default axes.
+	return identities < samples.size();
+}
+
+bool positionFits(const std::vector<LayoutSample>& samples, size_t offset, size_t rotation) {
+	if (samples.size() < 3 || offset % 4 || offset + 12 > kPrimitiveBlock)
 		return false;
 
 	size_t awayFromOrigin = 0;
 	for (const LayoutSample& s : samples) {
-		if (s.block.size() < kPrimitiveBlock || !rotationAt(s, offset))
+		if (s.block.size() < kPrimitiveBlock)
 			return false;
-		V p = vecAt(s, offset + 36);
+		V p = vecAt(s, offset);
 		if (!finite(p) || std::fabs(p.x) > 1e5f || std::fabs(p.y) > 1e5f || std::fabs(p.z) > 1e5f)
 			return false;
 		if (dot(p, p) > 1e-4f)
 			awayFromOrigin++;
 	}
-	// An identity rotation with a zero translation is a default value, not a placed part.
 	if (awayFromOrigin * 2 < samples.size())
 		return false;
 
-	// Parts of one character are never far apart.
+	// A real position changes on every axis across parts and players; a component that is
+	// bit-for-bit the same in every sample is a neighbouring field, not a coordinate.
+	// Only applied across several characters: one character can stand perfectly axis-aligned.
+	bool severalSampled = false;
+	for (const LayoutSample& s : samples)
+		severalSampled |= s.character != samples[0].character;
+	for (int axis = 0; severalSampled && axis < 3; axis++) {
+		bool varies = false;
+		float first;
+		memcpy(&first, samples[0].block.data() + offset + axis * 4, 4);
+		for (const LayoutSample& s : samples) {
+			float value;
+			memcpy(&value, s.block.data() + offset + axis * 4, 4);
+			varies |= value != first;
+		}
+		if (!varies)
+			return false;
+	}
+
+	// Parts of one character are never far apart; different characters are not all on one point.
+	bool charactersDiffer = false, severalCharacters = false;
 	for (size_t i = 0; i < samples.size(); i++)
-		for (size_t j = i + 1; j < samples.size(); j++)
-			if (samples[i].character == samples[j].character && distance(vecAt(samples[i], offset + 36), vecAt(samples[j], offset + 36)) > 15.f)
-				return false;
+		for (size_t j = i + 1; j < samples.size(); j++) {
+			float gap = distance(vecAt(samples[i], offset), vecAt(samples[j], offset));
+			if (samples[i].character == samples[j].character) {
+				if (gap > 15.f)
+					return false;
+			}
+			else {
+				severalCharacters = true;
+				charactersDiffer |= gap > 0.5f;
+			}
+		}
+	if (severalCharacters && !charactersDiffer)
+		return false;
+
+	// Anatomy: the head is 0.5 to 4 studs above the root part along the root's own up axis, and
+	// close to that axis. A neighbouring field that only shares a component with the position fails this.
+	if (rotation != kNoRotation) {
+		size_t checked = 0, passed = 0;
+		for (const LayoutSample& root : samples) {
+			if (!root.root)
+				continue;
+			for (const LayoutSample& head : samples) {
+				if (!head.head || head.character != root.character)
+					continue;
+				float m[9];
+				memcpy(m, root.block.data() + rotation, sizeof(m));
+				V up{ m[1], m[4], m[7] };
+				V a = vecAt(root, offset), b = vecAt(head, offset);
+				V delta{ b.x - a.x, b.y - a.y, b.z - a.z };
+				float along = dot(delta, up);
+				V side{ delta.x - up.x * along, delta.y - up.y * along, delta.z - up.z * along };
+				checked++;
+				passed += along >= 0.5f && along <= 4.f && dot(side, side) <= 1.5f * 1.5f;
+			}
+		}
+		// Most characters must look upright; one mid-animation pose is allowed.
+		if (checked && passed * 2 < checked + 1)
+			return false;
+	}
 	return true;
 }
 
-bool findCFrame(const std::vector<LayoutSample>& samples, size_t preferred, size_t& out) {
-	if (cframeFits(samples, preferred)) {
-		out = preferred;
-		return true;
-	}
-	for (size_t offset = 0; offset + 48 <= kPrimitiveBlock; offset += 4) {
-		if (cframeFits(samples, offset)) {
-			out = offset;
-			return true;
-		}
-	}
-	return false;
-}
-
-bool sizeFits(const std::vector<LayoutSample>& samples, size_t offset, size_t cframe) {
+bool sizeFits(const std::vector<LayoutSample>& samples, size_t offset, size_t rotation, size_t position) {
 	if (samples.empty() || offset % 4 || offset + 12 > kPrimitiveBlock)
 		return false;
-	if (offset + 12 > cframe && offset < cframe + 48)
+	if (overlaps(offset, 12, rotation, 36) || overlaps(offset, 12, position, 12))
 		return false;
 
 	for (const LayoutSample& s : samples) {
@@ -98,25 +166,61 @@ bool sizeFits(const std::vector<LayoutSample>& samples, size_t offset, size_t cf
 	return true;
 }
 
-bool findSize(const std::vector<LayoutSample>& samples, size_t preferred, size_t cframe, size_t& out) {
-	if (sizeFits(samples, preferred, cframe)) {
-		out = preferred;
-		return true;
-	}
-	// Without a root part every small vector looks like a size; only search with that anchor.
+bool findLayout(const std::vector<LayoutSample>& samples, size_t rotation, size_t position, size_t size, PrimitiveLayoutResult& out) {
+	PrimitiveLayoutResult found;
 	bool anchored = false;
 	for (const LayoutSample& s : samples)
 		anchored |= s.root;
-	if (!anchored)
+
+	// 1. Rotation: the dump's offset, else the first orthonormal 3x3.
+	bool haveRotation = rotationFits(samples, rotation);
+	found.rotation = rotation;
+	for (size_t offset = 0; !haveRotation && offset + 36 <= kPrimitiveBlock; offset += 4)
+		if (rotationFits(samples, offset)) {
+			found.rotation = offset;
+			haveRotation = true;
+		}
+	if (!haveRotation)
 		return false;
 
-	for (size_t offset = 0; offset + 12 <= kPrimitiveBlock; offset += 4) {
-		if (sizeFits(samples, offset, cframe)) {
-			out = offset;
-			return true;
+	// 2. Size: very distinctive thanks to the 2:2:1 root part, so it is placed before the position.
+	bool haveSize = sizeFits(samples, size, found.rotation, found.rotation);
+	found.size = size;
+	for (size_t offset = 0; anchored && !haveSize && offset + 12 <= kPrimitiveBlock; offset += 4)
+		if (sizeFits(samples, offset, found.rotation, found.rotation)) {
+			found.size = offset;
+			haveSize = true;
 		}
-	}
-	return false;
+	if (!haveSize)
+		return false;
+
+	// 3. Position: the dump's offset, then right after the rotation (a CFrame), then a scan.
+	auto usable = [&](size_t offset) {
+		if (offset % 4 || offset + 12 > kPrimitiveBlock)
+			return false;
+		if (overlaps(offset, 12, found.rotation, 36) || overlaps(offset, 12, found.size, 12))
+			return false;
+		// A size-shaped vector (2:2:1 root) is never a world position.
+		if (anchored && sizeFits(samples, offset, found.rotation, found.rotation))
+			return false;
+		return positionFits(samples, offset, found.rotation);
+	};
+	bool havePosition = false;
+	for (size_t candidate : { position, found.rotation + 36 })
+		if (!havePosition && usable(candidate)) {
+			found.position = candidate;
+			havePosition = true;
+		}
+	for (size_t offset = 0; !havePosition && offset + 12 <= kPrimitiveBlock; offset += 4)
+		if (usable(offset)) {
+			found.position = offset;
+			havePosition = true;
+		}
+	if (!havePosition)
+		return false;
+
+	out = found;
+	return true;
 }
 
 std::string describeBlock(const std::vector<uint8_t>& block, size_t length) {
